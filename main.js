@@ -11,6 +11,7 @@ const resetBtn = document.getElementById('reset-btn');
 const finishBtn = document.getElementById('finish-btn');
 const logList = document.getElementById('log-list');
 const clearAllBtn = document.getElementById('clear-all-btn');
+const emptyLogMessage = document.getElementById('empty-log-message');
 
 const STORAGE_PRESET_KEY = 'pace_timer_target_preset';
 const STORAGE_CUSTOM_MINUTES_KEY = 'pace_timer_custom_minutes';
@@ -103,6 +104,31 @@ function setPresetDisabled(disabled) {
     presetRadios.forEach((radio) => {
         radio.disabled = disabled;
     });
+}
+
+// 直接入力（分）の値を 1〜180 の整数に補正するバリデーション関数
+function validateCustomMinutes() {
+    let mins = parseInt(targetMinutesInput.value, 10);
+    if (Number.isNaN(mins) || mins < 1) {
+        mins = 1;
+    } else if (mins > 180) {
+        mins = 180;
+    }
+    targetMinutesInput.value = mins;
+    return mins;
+}
+
+// ログが空のときの案内表示と全削除ボタンの有効状態を切り替える関数
+function updateEmptyLogState() {
+    const hasLogs = logList.children.length > 0;
+    if (emptyLogMessage) {
+        emptyLogMessage.hidden = hasLogs;
+    }
+    if (clearAllBtn) {
+        clearAllBtn.disabled = !hasLogs;
+        clearAllBtn.style.opacity = hasLogs ? '1' : '0.4';
+        clearAllBtn.style.cursor = hasLogs ? 'pointer' : 'default';
+    }
 }
 
 // 現在の目標時間設定を localStorage に保存する関数
@@ -219,12 +245,24 @@ const savedLogs = localStorage.getItem('pace_timer_logs');
 if (savedLogs) {
     logList.innerHTML = savedLogs;
 }
+updateEmptyLogState();
 
 // 目標時間の入力値が変わったら目標秒数を更新し、設定を保存
 targetMinutesInput.addEventListener('input', () => {
     if (!isRunning && !isPaused) {
-        const mins = parseInt(targetMinutesInput.value) || 0;
-        targetSeconds = mins * 60;
+        const mins = parseInt(targetMinutesInput.value, 10);
+        if (!Number.isNaN(mins) && mins >= 1 && mins <= 180) {
+            targetSeconds = mins * 60;
+            saveTargetSetting();
+        }
+    }
+});
+
+// フォーカスが外れたとき・確定時に不正値（0以下や未入力）を補正
+targetMinutesInput.addEventListener('change', () => {
+    const validMins = validateCustomMinutes();
+    if (!isRunning && !isPaused) {
+        targetSeconds = validMins * 60;
     }
     saveTargetSetting();
 });
@@ -235,10 +273,14 @@ startBtn.addEventListener('click', () => {
         // ユーザー操作のタイミングで AudioContext を有効化
         getAudioContext();
 
-        // 再開でない場合は、現在の入力値を目標秒数として保持
+        // 再開でない場合は、現在の入力値をバリデーションして目標秒数として保持
         if (!isPaused) {
-            const mins = parseInt(targetMinutesInput.value) || 30;
+            const selectedRadio = document.querySelector('input[name="target-preset"]:checked');
+            const mins = (selectedRadio && selectedRadio.value === 'custom')
+                ? validateCustomMinutes()
+                : (parseInt(targetMinutesInput.value, 10) || 30);
             targetSeconds = mins * 60;
+            saveTargetSetting();
         }
 
         isRunning = true;
@@ -296,6 +338,10 @@ pauseBtn.addEventListener('click', () => {
 
 // リセット（純粋なやり直し）ボタンの処理
 resetBtn.addEventListener('click', () => {
+    if (isRunning && !confirm('計測中のタイマーをリセットしてもよろしいですか？')) {
+        return;
+    }
+
     clearInterval(timerId);
     isRunning = false;
     isPaused = false;
@@ -358,6 +404,7 @@ function addLog() {
 
     // 現在のログ一覧をブラウザに保存する
     localStorage.setItem('pace_timer_logs', logList.innerHTML);
+    updateEmptyLogState();
 }
 
 // 全削除ボタンの処理（「削除しますか？」の確認ダイアログ付き）
@@ -366,6 +413,7 @@ if (clearAllBtn) {
         if (confirm('すべての作業ログを削除してもよろしいですか？')) {
             logList.innerHTML = '';
             localStorage.removeItem('pace_timer_logs');
+            updateEmptyLogState();
         }
     });
 }
