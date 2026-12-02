@@ -94,9 +94,24 @@ function formatTime(seconds) {
     return `${h}:${m}:${s}`;
 }
 
+// タイマー表示枠（.timer-card）の状態クラスを同期する関数
+function syncTimerVisualState() {
+    if (!timerDisplay) return;
+
+    timerDisplay.classList.remove('is-running', 'is-overtime');
+
+    const isOvertime = elapsedSeconds >= targetSeconds && targetSeconds > 0 && (isRunning || isPaused);
+    if (isOvertime) {
+        timerDisplay.classList.add('is-overtime');
+    } else if (isRunning) {
+        timerDisplay.classList.add('is-running');
+    }
+}
+
 // 画面のタイマー表示を更新する関数
 function updateDisplay() {
     timerDisplay.textContent = formatTime(elapsedSeconds);
+    syncTimerVisualState();
 }
 
 // ラジオボタンの有効/無効を切り替える関数
@@ -227,9 +242,9 @@ if (savedState === 'paused') {
     const savedSeconds = parseInt(localStorage.getItem('pace_timer_paused_seconds')) || 0;
     if (savedSeconds > 0) {
         elapsedSeconds = savedSeconds;
+        isPaused = true;
         updateDisplay();
 
-        isPaused = true;
         startBtn.textContent = "再開";
         pauseBtn.disabled = true;
         finishBtn.disabled = false;
@@ -237,6 +252,9 @@ if (savedState === 'paused') {
         setPresetDisabled(true);
         purposeSelect.disabled = true;
         timerStatus.textContent = "一時停止中（復元）";
+        if (elapsedSeconds >= targetSeconds && targetSeconds > 0) {
+            timerStatus.classList.add('overtime');
+        }
     }
 }
 
@@ -291,8 +309,16 @@ startBtn.addEventListener('click', () => {
         targetMinutesInput.disabled = true;
         setPresetDisabled(true);
         purposeSelect.disabled = true;
-        timerStatus.textContent = "計測中...";
-        timerStatus.classList.remove('overtime');
+
+        if (elapsedSeconds >= targetSeconds && targetSeconds > 0) {
+            const overSec = elapsedSeconds - targetSeconds;
+            timerStatus.textContent = overSec > 0 ? `超過タイム (+${formatTime(overSec)})` : "目標時間到達！マイペース継続中...";
+            timerStatus.classList.add('overtime');
+        } else {
+            timerStatus.textContent = "計測中...";
+            timerStatus.classList.remove('overtime');
+        }
+        syncTimerVisualState();
 
         // スタートしたら一時停止の保存データはクリア
         localStorage.removeItem('pace_timer_state');
@@ -329,6 +355,7 @@ pauseBtn.addEventListener('click', () => {
         pauseBtn.disabled = true;
         finishBtn.disabled = false;
         timerStatus.textContent = "一時停止中";
+        syncTimerVisualState();
 
         //【リロード対策】一時停止した瞬間の状態と秒数を保存
         localStorage.setItem('pace_timer_state', 'paused');
