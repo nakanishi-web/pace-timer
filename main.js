@@ -1,236 +1,582 @@
-// ========================================
 // DOM要素の取得
-// ========================================
 const purposeSelect = document.getElementById('purpose-select');
 const targetMinutesInput = document.getElementById('target-minutes');
+const presetRadios = document.querySelectorAll('input[name="target-preset"]');
+const customMinutesWrapper = document.getElementById('custom-minutes-wrapper');
 const timerDisplay = document.getElementById('timer-display');
 const timerStatus = document.getElementById('timer-status');
 const startBtn = document.getElementById('start-btn');
 const pauseBtn = document.getElementById('pause-btn');
 const resetBtn = document.getElementById('reset-btn');
+const finishBtn = document.getElementById('finish-btn');
 const logList = document.getElementById('log-list');
-const clearAllBtn = document.getElementById('clear-all-btn'); // 💡 追加：全削除ボタン
+const clearAllBtn = document.getElementById('clear-all-btn');
+const emptyLogMessage = document.getElementById('empty-log-message');
 const todayTotalTimeDisplay = document.getElementById('today-total-time');
 
-// ========================================
-// 状態管理用変数
-// ========================================
+const STORAGE_PRESET_KEY = 'pace_timer_target_preset';
+const STORAGE_CUSTOM_MINUTES_KEY = 'pace_timer_custom_minutes';
+const STORAGE_LOGS_KEY = 'pace_timer_logs';
+
 let timerId = null;
-let isRunning = false;
-let isPaused = false;
+let elapsedSeconds = 0;    // 経過秒数（0からカウントアップ）
+let accumulatedSeconds = 0;
+let segmentStartTime = null;
+let targetSeconds = 0;     // 目標秒数
+let isRunning = false;     // 稼働中かどうか
+let isPaused = false;      // 一時停止中かどうか
+let audioCtx = null;       // Web Audio API 用コンテキスト
 
-let targetSeconds = 25 * 60; // 目標時間（秒）
-let elapsedSeconds = 0;     // 経過時間（秒）
+// Web Audio API の AudioContext を取得・再開する関数
+function getAudioContext() {
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextClass) return null;
 
-// ========================================
-// ローカルストレージ関連の処理
-// ========================================
-const STORAGE_KEY = 'pace_timer_logs';
-
-// ローカルストレージにログ配列を保存する
-function saveLogsToStorage(logsArray) {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(logsArray));
+    if (!audioCtx) {
+        audioCtx = new AudioContextClass();
+    }
+    if (audioCtx.state === 'suspended') {
+        audioCtx.resume().catch(() => {});
+    }
+    return audioCtx;
 }
 
-// ローカルストレージからログを読み込んで復元する
-function loadLogs() {
-    const savedLogs = localStorage.getItem(STORAGE_KEY);
-    if (!savedLogs) return;
+// 1回分の3連チャイム（C5 -> E5 -> G5）を再生するヘルパー関数
+function playSingleChime(ctx, baseTime) {
+    const notes = [
+        { freq: 523.25, offset: 0,    duration: 0.28 }, // C5
+        { freq: 659.25, offset: 0.20, duration: 0.28 }, // E5
+        { freq: 783.99, offset: 0.40, duration: 0.42 }  // G5
+    ];
 
+    notes.forEach(({ freq, offset, duration }) => {
+        const startTime = baseTime + offset;
+        const oscillator = ctx.createOscillator();
+        const gainNode = ctx.createGain();
+
+        oscillator.type = 'sine';
+        oscillator.frequency.setValueAtTime(freq, startTime);
+
+        gainNode.gain.setValueAtTime(0.0001, startTime);
+        gainNode.gain.exponentialRampToValueAtTime(0.13, startTime + 0.025);
+        gainNode.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
+
+        oscillator.connect(gainNode);
+        gainNode.connect(ctx.destination);
+
+        oscillator.start(startTime);
+        oscillator.stop(startTime + duration + 0.02);
+    });
+}
+
+// 目標到達時の通知音（3連チャイムを2回リピート・自動停止）を再生する関数
+function playNotificationSound() {
     try {
-        const logsArray = JSON.parse(savedLogs);
-        logsArray.forEach(log => {
-            const logDate = log.date || getTodayString();
-            renderLogItem(logDate, log.timeString, log.purposeText, log.elapsedText, log.elapsedSeconds || 0, false);
-        });
-        updateTodaySummary();
+        const ctx = getAudioContext();
+        if (!ctx) return;
+
+        const now = ctx.currentTime;
+        const repeatGap = 1.5; // 1回目と2回目の間隔（秒）
+
+        playSingleChime(ctx, now);
+        playSingleChime(ctx, now + repeatGap);
     } catch (e) {
-        console.error('ログの読み込みに失敗しました:', e);
+        // 音声再生に失敗してもタイマー処理は継続する
     }
 }
 
-// 現在の画面上のリストから全ログのデータを集めてストレージを更新する
-function updateStorageFromDOM() {
-    const logsArray = [];
-    const items = logList.querySelectorAll('li');
-    items.forEach(item => {
-        const date = item.dataset.date;
-        const timeString = item.dataset.time;
-        const purposeText = item.dataset.purpose;
-        const elapsedText = item.dataset.elapsed;
-        const elapsedSecondsVal = parseInt(item.dataset.seconds, 10) || 0;
-        logsArray.push({ date, timeString, purposeText, elapsedText, elapsedSeconds: elapsedSecondsVal });
-    });
+// 秒数を "HH:MM:SS" 形式にフォーマットする関数
+function formatTime(seconds) {
+    const hrs = Math.floor(seconds / 3600);
+    const mins = Math.floor((seconds % 3600) / 60);
+    const secs = seconds % 60;
 
-    saveLogsToStorage(logsArray);
-    updateTodaySummary();
+    const h = String(hrs).padStart(2, '0');
+    const m = String(mins).padStart(2, '0');
+    const s = String(secs).padStart(2, '0');
+
+    return `${h}:${m}:${s}`;
 }
 
-// ユーティリティ関数
-function formatTime(totalSeconds) {
-    const hours = String(Math.floor(totalSeconds / 3600)).padStart(2, '0');
-    const minutes = String(Math.floor((totalSeconds % 3600) / 60)).padStart(2, '0');
-    const seconds = String(Math.floor(totalSeconds % 60)).padStart(2, '0');
-    return `${hours}:${minutes}:${seconds}`;
+function getElapsedSeconds() {
+    if (isRunning && segmentStartTime !== null) {
+        return accumulatedSeconds + Math.floor((Date.now() - segmentStartTime) / 1000);
+    }
+    return accumulatedSeconds;
 }
 
+// タイマー表示枠（.timer-card）の状態クラスを同期する関数
+function syncTimerVisualState() {
+    if (!timerDisplay) return;
+
+    timerDisplay.classList.remove('is-running', 'is-overtime');
+
+    const isOvertime = elapsedSeconds >= targetSeconds && targetSeconds > 0 && (isRunning || isPaused);
+    if (isOvertime) {
+        timerDisplay.classList.add('is-overtime');
+    } else if (isRunning) {
+        timerDisplay.classList.add('is-running');
+    }
+}
+
+// 画面のタイマー表示を更新する関数
 function updateDisplay() {
+    elapsedSeconds = getElapsedSeconds();
     timerDisplay.textContent = formatTime(elapsedSeconds);
+    syncTimerVisualState();
+}
+
+// ラジオボタンの有効/無効を切り替える関数
+function setPresetDisabled(disabled) {
+    presetRadios.forEach((radio) => {
+        radio.disabled = disabled;
+    });
+}
+
+// 直接入力（分）の値を 1〜180 の整数に補正するバリデーション関数
+function validateCustomMinutes() {
+    let mins = parseInt(targetMinutesInput.value, 10);
+    if (Number.isNaN(mins) || mins < 1) {
+        mins = 1;
+    } else if (mins > 180) {
+        mins = 180;
+    }
+    targetMinutesInput.value = mins;
+    return mins;
+}
+
+// ログが空のときの案内表示と全削除ボタンの有効状態を切り替える関数
+function updateEmptyLogState() {
+    const hasLogs = logList.children.length > 0;
+    if (emptyLogMessage) {
+        emptyLogMessage.hidden = hasLogs;
+    }
+    if (clearAllBtn) {
+        clearAllBtn.disabled = !hasLogs;
+        clearAllBtn.style.opacity = hasLogs ? '1' : '0.4';
+        clearAllBtn.style.cursor = hasLogs ? 'pointer' : 'default';
+    }
+    formatTodaySummary();
 }
 
 function getTodayString() {
     const now = new Date();
-    const y = now.getFullYear();
-    const m = String(now.getMonth() + 1).padStart(2, '0');
-    const d = String(now.getDate()).padStart(2, '0');
-    return `${y}-${m}-${d}`;
+    const year = now.getFullYear();
+    const month = String(now.getMonth() + 1).padStart(2, '0');
+    const day = String(now.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
 }
 
-function updateTodaySummary() {
-    const todayStr = getTodayString();
-    let totalSecondsToday = 0;
-
-    logList.querySelectorAll('li').forEach(item => {
-        if (item.dataset.date === todayStr) {
-            totalSecondsToday += parseInt(item.dataset.seconds, 10) || 0;
+function formatTodaySummary() {
+    const total = Array.from(logList.children).reduce((sum, item) => {
+        if (item.dataset.date === getTodayString()) {
+            return sum + (parseInt(item.dataset.seconds, 10) || 0);
         }
-    });
-
-    todayTotalTimeDisplay.textContent = formatTime(totalSecondsToday);
+        return sum;
+    }, 0);
+    todayTotalTimeDisplay.textContent = formatTime(total);
 }
 
-// ========================================
-// ログ描画・追加・削除の処理
-// ========================================
-function renderLogItem(dateStr, timeString, purposeText, elapsedText, elapsedSecondsVal, shouldSave = true) {
-    const liItem = document.createElement('li');
-    
-    liItem.dataset.date = dateStr;
-    liItem.dataset.time = timeString;
-    liItem.dataset.purpose = purposeText;
-    liItem.dataset.elapsed = elapsedText;
-    liItem.dataset.seconds = elapsedSecondsVal;
-    
-    liItem.innerHTML = `
-        <span class="log-text">[${timeString}] ${purposeText} (計 ${elapsedText})</span>
-        <div class="log-right" style="display: flex; align-items: center; gap: 12px;">
-            <span style="font-size: 0.85rem; opacity: 0.8;">記録完了</span>
-            <button class="delete-btn" style="background: none; border: none; color: #aaa; cursor: pointer; font-size: 1.1rem; padding: 2px 6px; transition: color 0.2s;">×</button>
-        </div>
-    `;
-    
-    const deleteBtn = liItem.querySelector('.delete-btn');
-    deleteBtn.addEventListener('mouseenter', () => { deleteBtn.style.color = '#ff5555'; });
-    deleteBtn.addEventListener('mouseleave', () => { deleteBtn.style.color = '#aaa'; });
-    
-    // 個別削除
-    deleteBtn.addEventListener('click', () => {
-        logList.removeChild(liItem);
-        updateStorageFromDOM();
-    });
-    
-    logList.prepend(liItem);
+function saveLogs() {
+    const logs = Array.from(logList.children).map(item => ({
+        date: item.dataset.date,
+        timeString: item.dataset.time,
+        purposeText: item.dataset.purpose,
+        elapsedText: item.dataset.elapsed,
+        elapsedSeconds: parseInt(item.dataset.seconds, 10) || 0,
+    }));
+    localStorage.setItem(STORAGE_LOGS_KEY, JSON.stringify(logs));
+}
 
-    if (shouldSave) {
-        updateStorageFromDOM();
+function renderLogItem(log) {
+    const item = document.createElement('li');
+    item.dataset.date = log.date || getTodayString();
+    item.dataset.time = log.timeString || '';
+    item.dataset.purpose = log.purposeText || '';
+    item.dataset.elapsed = log.elapsedText || '00:00:00';
+    item.dataset.seconds = String(log.elapsedSeconds || 0);
+
+    const label = document.createElement('span');
+    label.className = 'log-text';
+    label.textContent = `[${item.dataset.time}] ${item.dataset.purpose} (計 ${item.dataset.elapsed})`;
+
+    const status = document.createElement('span');
+    status.className = 'log-status';
+    status.textContent = '記録完了';
+
+    const deleteButton = document.createElement('button');
+    deleteButton.className = 'delete-log-btn';
+    deleteButton.type = 'button';
+    deleteButton.textContent = '×';
+    deleteButton.setAttribute('aria-label', 'この作業ログを削除');
+    deleteButton.addEventListener('click', () => {
+        item.remove();
+        saveLogs();
+        updateEmptyLogState();
+    });
+
+    item.append(label, status, deleteButton);
+    logList.prepend(item);
+}
+
+function restoreLogs() {
+    const stored = localStorage.getItem(STORAGE_LOGS_KEY);
+    if (!stored) {
+        updateEmptyLogState();
+        return;
+    }
+
+    let records;
+    try {
+        const parsed = JSON.parse(stored);
+        records = Array.isArray(parsed) ? parsed : null;
+    } catch (error) {
+        records = null;
+    }
+
+    if (records) {
+        records.slice().reverse().forEach(record => {
+            const duration = record.elapsedText || '00:00:00';
+            const seconds = Number.isFinite(Number(record.elapsedSeconds))
+                ? Number(record.elapsedSeconds)
+                : Number(record.seconds) || parseDurationSeconds(duration);
+            renderLogItem({
+                date: record.date || getTodayString(),
+                timeString: record.timeString,
+                purposeText: record.purposeText,
+                elapsedText: duration,
+                elapsedSeconds: seconds,
+            });
+        });
+    } else {
+        const container = document.createElement('div');
+        container.innerHTML = stored;
+        Array.from(container.querySelectorAll('li')).reverse().forEach(item => {
+            const text = item.querySelector('.log-text')?.textContent || item.textContent || '';
+            const match = text.match(/^\s*\[(\d{2}:\d{2})\]\s*(.*?)\s*\(計\s*(\d{2}:\d{2}:\d{2})\)/);
+            if (!match) return;
+            renderLogItem({
+                date: getTodayString(),
+                timeString: match[1],
+                purposeText: match[2],
+                elapsedText: match[3],
+                elapsedSeconds: parseDurationSeconds(match[3]),
+            });
+        });
+        saveLogs();
+    }
+    updateEmptyLogState();
+}
+
+function parseDurationSeconds(value) {
+    const match = String(value).match(/^(\d+):(\d{2}):(\d{2})$/);
+    if (!match) return 0;
+    return Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3]);
+}
+
+// 現在の目標時間設定を localStorage に保存する関数
+function saveTargetSetting() {
+    const selectedRadio = document.querySelector('input[name="target-preset"]:checked');
+    if (selectedRadio) {
+        localStorage.setItem(STORAGE_PRESET_KEY, selectedRadio.value);
+    }
+
+    const customMins = parseInt(targetMinutesInput.value, 10);
+    if (!Number.isNaN(customMins) && customMins > 0) {
+        localStorage.setItem(STORAGE_CUSTOM_MINUTES_KEY, String(customMins));
     }
 }
 
-function addLog() {
-    const purposeText = purposeSelect.options[purposeSelect.selectedIndex].text;
-    const dateStr = getTodayString();
-    const now = new Date();
-    const timeString = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-    const elapsedText = formatTime(elapsedSeconds);
-    const elapsedSecondsVal = elapsedSeconds;
-    
-    renderLogItem(dateStr, timeString, purposeText, elapsedText, elapsedSecondsVal, true);
+// 保存された目標時間設定を復元する関数
+function restoreTargetSetting() {
+    const savedPreset = localStorage.getItem(STORAGE_PRESET_KEY);
+    const savedCustomMinutes = parseInt(localStorage.getItem(STORAGE_CUSTOM_MINUTES_KEY), 10);
+
+    let initialMinutes = 30;
+
+    if (savedPreset === 'custom') {
+        const customRadio = document.querySelector('input[name="target-preset"][value="custom"]');
+        if (customRadio) {
+            customRadio.checked = true;
+        }
+        customMinutesWrapper.hidden = false;
+
+        initialMinutes = (!Number.isNaN(savedCustomMinutes) && savedCustomMinutes > 0)
+            ? savedCustomMinutes
+            : 30;
+        targetMinutesInput.value = initialMinutes;
+    } else if (['15', '30', '45', '60'].includes(savedPreset)) {
+        const presetRadio = document.querySelector(`input[name="target-preset"][value="${savedPreset}"]`);
+        if (presetRadio) {
+            presetRadio.checked = true;
+        }
+        customMinutesWrapper.hidden = true;
+        initialMinutes = parseInt(savedPreset, 10);
+        targetMinutesInput.value = initialMinutes;
+    } else {
+        const defaultRadio = document.querySelector('input[name="target-preset"][value="30"]');
+        if (defaultRadio) {
+            defaultRadio.checked = true;
+        }
+        customMinutesWrapper.hidden = true;
+        targetMinutesInput.value = initialMinutes;
+    }
+
+    targetSeconds = initialMinutes * 60;
 }
 
-// ========================================
-// タイマー制御のイベントリスナー
-// ========================================
-targetMinutesInput.addEventListener('change', () => {
-    let val = parseInt(targetMinutesInput.value, 10);
-    if (isNaN(val) || val < 1) val = 1;
-    if (val > 180) val = 180;
-    targetMinutesInput.value = val;
+// プリセット選択状態を反映する関数
+function handlePresetChange() {
+    const selectedRadio = document.querySelector('input[name="target-preset"]:checked');
+    if (!selectedRadio) return;
 
-    targetSeconds = val * 60;
+    if (selectedRadio.value === 'custom') {
+        customMinutesWrapper.hidden = false;
+        const savedCustomMinutes = parseInt(localStorage.getItem(STORAGE_CUSTOM_MINUTES_KEY), 10);
+        if (!Number.isNaN(savedCustomMinutes) && savedCustomMinutes > 0) {
+            targetMinutesInput.value = savedCustomMinutes;
+            if (!isRunning && !isPaused) {
+                targetSeconds = savedCustomMinutes * 60;
+            }
+        }
+        targetMinutesInput.focus();
+    } else {
+        customMinutesWrapper.hidden = true;
+        const mins = parseInt(selectedRadio.value, 10) || 30;
+        targetMinutesInput.value = mins;
+        if (!isRunning && !isPaused) {
+            targetSeconds = mins * 60;
+        }
+    }
+
+    saveTargetSetting();
+}
+
+presetRadios.forEach((radio) => {
+    radio.addEventListener('change', handlePresetChange);
 });
 
-startBtn.addEventListener('click', () => {
-    if (isRunning) return;
+// 初期表示の設定（保存された設定があれば復元、表示は00:00:00から）
+restoreTargetSetting();
+elapsedSeconds = 0;
+updateDisplay();
 
-    isRunning = true;
-    isPaused = false;
-    startBtn.disabled = true;
-    startBtn.textContent = "実行中";
-    pauseBtn.disabled = false;
-    targetMinutesInput.disabled = true;
-    purposeSelect.disabled = true;
-    timerStatus.textContent = "計測中...";
+// 初期状態では「終了・記録」ボタンを無効化
+finishBtn.disabled = true;
 
-    timerId = setInterval(() => {
-        elapsedSeconds++;
+// 保存されていた一時停止状態があれば復元する
+const savedState = localStorage.getItem('pace_timer_state');
+if (savedState === 'paused') {
+    const savedSeconds = parseInt(localStorage.getItem('pace_timer_paused_seconds')) || 0;
+    if (savedSeconds > 0) {
+        elapsedSeconds = savedSeconds;
+        accumulatedSeconds = savedSeconds;
+        isPaused = true;
         updateDisplay();
-    }, 1000);
+
+        startBtn.textContent = "再開";
+        pauseBtn.disabled = true;
+        finishBtn.disabled = false;
+        targetMinutesInput.disabled = true;
+        setPresetDisabled(true);
+        purposeSelect.disabled = true;
+        timerStatus.textContent = "一時停止中（復元）";
+        if (elapsedSeconds >= targetSeconds && targetSeconds > 0) {
+            timerStatus.classList.add('overtime');
+        }
+    }
+}
+
+restoreLogs();
+
+// 目標時間の入力値が変わったら目標秒数を更新し、設定を保存
+targetMinutesInput.addEventListener('input', () => {
+    if (!isRunning && !isPaused) {
+        const mins = parseInt(targetMinutesInput.value, 10);
+        if (!Number.isNaN(mins) && mins >= 1 && mins <= 180) {
+            targetSeconds = mins * 60;
+            saveTargetSetting();
+        }
+    }
 });
 
+// フォーカスが外れたとき・確定時に不正値（0以下や未入力）を補正
+targetMinutesInput.addEventListener('change', () => {
+    const validMins = validateCustomMinutes();
+    if (!isRunning && !isPaused) {
+        targetSeconds = validMins * 60;
+    }
+    saveTargetSetting();
+});
+
+// スタートボタンの処理
+startBtn.addEventListener('click', () => {
+    if (!isRunning) {
+        // ユーザー操作のタイミングで AudioContext を有効化
+        getAudioContext();
+
+        // 再開でない場合は、現在の入力値をバリデーションして目標秒数として保持
+        if (!isPaused) {
+            const selectedRadio = document.querySelector('input[name="target-preset"]:checked');
+            const mins = (selectedRadio && selectedRadio.value === 'custom')
+                ? validateCustomMinutes()
+                : (parseInt(targetMinutesInput.value, 10) || 30);
+            targetSeconds = mins * 60;
+            saveTargetSetting();
+        }
+
+        isRunning = true;
+        isPaused = false;
+        segmentStartTime = Date.now();
+        startBtn.disabled = true;
+        pauseBtn.disabled = false;
+        finishBtn.disabled = false;
+        targetMinutesInput.disabled = true;
+        setPresetDisabled(true);
+        purposeSelect.disabled = true;
+
+        if (elapsedSeconds >= targetSeconds && targetSeconds > 0) {
+            const overSec = elapsedSeconds - targetSeconds;
+            timerStatus.textContent = overSec > 0 ? `超過タイム (+${formatTime(overSec)})` : "目標時間到達！マイペース継続中...";
+            timerStatus.classList.add('overtime');
+        } else {
+            timerStatus.textContent = "計測中...";
+            timerStatus.classList.remove('overtime');
+        }
+        syncTimerVisualState();
+
+        // スタートしたら一時停止の保存データはクリア
+        localStorage.removeItem('pace_timer_state');
+        localStorage.removeItem('pace_timer_paused_seconds');
+
+        // 1秒ごとのカウントアップ処理
+        timerId = setInterval(() => {
+            const previousElapsed = elapsedSeconds;
+            elapsedSeconds = getElapsedSeconds();
+
+            // 目標時間に達しているか、超えているかの判定
+            if (previousElapsed < targetSeconds && elapsedSeconds >= targetSeconds) {
+                timerStatus.textContent = "目標時間到達！マイペース継続中...";
+                timerStatus.classList.add('overtime');
+                playNotificationSound();
+            } else if (elapsedSeconds > targetSeconds) {
+                const overSec = elapsedSeconds - targetSeconds;
+                timerStatus.textContent = `超過タイム (+${formatTime(overSec)})`;
+                timerStatus.classList.add('overtime');
+            }
+
+            updateDisplay();
+        }, 1000);
+    }
+});
+
+// 一時停止ボタンの処理
 pauseBtn.addEventListener('click', () => {
-    if (!isRunning) return;
+    if (isRunning) {
+        elapsedSeconds = getElapsedSeconds();
+        accumulatedSeconds = elapsedSeconds;
+        segmentStartTime = null;
+        clearInterval(timerId);
+        isRunning = false;
+        isPaused = true;
+        updateDisplay();
+        startBtn.disabled = false;
+        startBtn.textContent = "再開";
+        pauseBtn.disabled = true;
+        finishBtn.disabled = false;
+        timerStatus.textContent = "一時停止中";
+        syncTimerVisualState();
+
+        //【リロード対策】一時停止した瞬間の状態と秒数を保存
+        localStorage.setItem('pace_timer_state', 'paused');
+        localStorage.setItem('pace_timer_paused_seconds', String(elapsedSeconds));
+    }
+});
+
+// リセット（純粋なやり直し）ボタンの処理
+resetBtn.addEventListener('click', () => {
+    if (isRunning && !confirm('計測中のタイマーをリセットしてもよろしいですか？')) {
+        return;
+    }
 
     clearInterval(timerId);
     isRunning = false;
-    isPaused = true;
+    isPaused = false;
+    segmentStartTime = null;
+    accumulatedSeconds = 0;
     startBtn.disabled = false;
-    startBtn.textContent = "再開";
+    startBtn.textContent = "スタート";
     pauseBtn.disabled = true;
-    timerStatus.textContent = "一時停止中";
+    finishBtn.disabled = true;
+    targetMinutesInput.disabled = false;
+    setPresetDisabled(false);
+    purposeSelect.disabled = false;
+
+    // 経過時間をリセット
+    elapsedSeconds = 0;
+    timerStatus.textContent = "待機中";
+    timerStatus.classList.remove('overtime');
+    updateDisplay();
+
+    // 保存データを消去
+    localStorage.removeItem('pace_timer_state');
+    localStorage.removeItem('pace_timer_paused_seconds');
 });
 
-resetBtn.addEventListener('click', () => {
-    // 30秒以上計測していた場合のみログに残す
-    if ((isRunning || isPaused) && elapsedSeconds >= 30) {
+// 終了・記録ボタンの処理
+finishBtn.addEventListener('click', () => {
+    elapsedSeconds = getElapsedSeconds();
+    if (elapsedSeconds >= 30) {
         addLog();
     }
 
     clearInterval(timerId);
     isRunning = false;
     isPaused = false;
+    segmentStartTime = null;
+    accumulatedSeconds = 0;
     startBtn.disabled = false;
     startBtn.textContent = "スタート";
     pauseBtn.disabled = true;
+    finishBtn.disabled = true;
     targetMinutesInput.disabled = false;
+    setPresetDisabled(false);
     purposeSelect.disabled = false;
-    
+
+    // タイマー初期化
     elapsedSeconds = 0;
     timerStatus.textContent = "待機中";
     timerStatus.classList.remove('overtime');
     updateDisplay();
+
+    //【リロード対策】保存データを消去
+    localStorage.removeItem('pace_timer_state');
+    localStorage.removeItem('pace_timer_paused_seconds');
 });
 
-// 💡 追加：全削除ボタンのクリックイベント
+// ログ追加関数
+function addLog() {
+    const purposeText = purposeSelect.options[purposeSelect.selectedIndex].text;
+    const now = new Date();
+    const timeString = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    renderLogItem({
+        date: getTodayString(),
+        timeString,
+        purposeText,
+        elapsedText: formatTime(elapsedSeconds),
+        elapsedSeconds,
+    });
+    saveLogs();
+    updateEmptyLogState();
+}
+
+// 全削除ボタンの処理（「削除しますか？」の確認ダイアログ付き）
 if (clearAllBtn) {
     clearAllBtn.addEventListener('click', () => {
-        const items = logList.querySelectorAll('li');
-        if (items.length === 0) return;
-
-        if (window.confirm('すべての作業ログを削除してもよろしいですか？')) {
+        if (confirm('すべての作業ログを削除してもよろしいですか？')) {
             logList.innerHTML = '';
-            saveLogsToStorage([]);
-            updateTodaySummary();
+            localStorage.removeItem(STORAGE_LOGS_KEY);
+            updateEmptyLogState();
         }
     });
 }
-
-// ========================================
-// アプリ起動時の初期化処理
-// ========================================
-targetMinutesInput.value = 25;
-targetSeconds = 25 * 60;
-elapsedSeconds = 0;
-updateDisplay();
-
-loadLogs();
-updateTodaySummary();

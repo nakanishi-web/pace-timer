@@ -31,13 +31,39 @@
 
             <!-- 目標時間設定 -->
             <section class="target-setting-section">
-                <label for="target-minutes">目標時間(分)</label>
-                <input type="number" id="target-minutes" value="25" min="1" max="180">
+                <span class="section-label">目標時間(分)</span>
+                <div class="preset-radio-group" role="radiogroup" aria-label="目標時間の選択">
+                    <label class="preset-option">
+                        <input type="radio" name="target-preset" value="15">
+                        <span>15分</span>
+                    </label>
+                    <label class="preset-option">
+                        <input type="radio" name="target-preset" value="30">
+                        <span>30分</span>
+                    </label>
+                    <label class="preset-option">
+                        <input type="radio" name="target-preset" value="45">
+                        <span>45分</span>
+                    </label>
+                    <label class="preset-option">
+                        <input type="radio" name="target-preset" value="60">
+                        <span>60分</span>
+                    </label>
+                    <label class="preset-option">
+                        <input type="radio" name="target-preset" value="custom">
+                        <span>その他</span>
+                    </label>
+                </div>
+
+                <div id="custom-minutes-wrapper" class="custom-minutes-wrapper" hidden>
+                    <label for="target-minutes">直接入力(分)</label>
+                    <input type="number" id="target-minutes" value="30" min="1" max="180">
+                </div>
             </section>
 
             <!-- タイマー表示ディスプレイ -->
             <section class="timer-display-section">
-                <div id="timer-display" class="timer-card">00:25:00</div>
+                <div id="timer-display" class="timer-card">00:00:00</div>
                 <div id="timer-status" class="status-message">待機中</div>
             </section>
 
@@ -46,26 +72,25 @@
                 <button id="start-btn" class="btn primary-btn">スタート</button>
                 <button id="pause-btn" class="btn secondary-btn" disabled>一時停止</button>
                 <button id="reset-btn" class="btn danger-btn">リセット</button>
+                <button id="finish-btn" class="btn success-btn" disabled>終了・記録</button>
             </section>
         </main>
 
         <!-- 記録・ログ -->
         <aside class="log-section">
-            <div class="log-header" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
-                <h2 style="margin: 0;">作業ログ</h2>
-                <button id="clear-all-btn" class="btn text-btn" style="font-size: 0.85rem; color: #ff5555; background: none; border: none; cursor: pointer; padding: 4px 8px;">全削除</button>
+            <div class="log-header">
+                <h2>作業ログ</h2>
+                <button id="clear-all-btn" class="clear-log-btn" type="button">全削除</button>
             </div>
-            <!--合計作業時間のサマリー表示エリア -->
             <div class="daily-summary" style="background: rgba(255, 255, 255, 0.05); padding: 8px 12px; border-radius: 6px; margin-bottom: 12px; font-size: 0.9rem; display: flex; justify-content: space-between; align-items: center;">
                 <span>本日の合計作業時間</span>
                 <span id="today-total-time" style="font-weight: bold; font-family: monospace;">00:00:00</span>
             </div>
-
+            <p id="empty-log-message" class="empty-log-message">まだ作業ログはありません</p>
             <ul id="log-list">
                 <!-- ログがここに -->
             </ul>
         </aside>
-        
     </div>
 
     <script src="main.js"></script>

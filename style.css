@@ -3,15 +3,20 @@
    ======================================== */
 :root {
     --bg-color: #121214;
-    --card-bg: #1e1e24;
+    --card-bg: rgba(30, 30, 36, 0.92);
+    --surface-subtle: rgba(18, 18, 20, 0.85);
     --text-primary: #ffffff;
-    --text-secondary: #a0a0b0;
+    --text-secondary: #b4b4c4;
     --accent-color: #6366f1;
     --accent-hover: #4f46e5;
+    --gold-accent: #d4af37;
     --danger-color: #ef4444;
     --danger-hover: #dc2626;
+    --success-color: #059669;
+    --success-hover: #047857;
     --disabled-color: #3f3f46;
-    --border-color: #2e2e38;
+    --border-color: rgba(212, 175, 55, 0.24);
+    --border-subtle: #2e2e38;
     --font-main: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 }
 
@@ -23,13 +28,20 @@
 
 body.dark-theme {
     background-color: var(--bg-color);
+    background-image:
+        linear-gradient(rgba(10, 10, 12, 0.42), rgba(10, 10, 12, 0.58)),
+        url("./img/bg.png");
+    background-size: cover;
+    background-position: center;
+    background-repeat: no-repeat;
+    background-attachment: fixed;
     color: var(--text-primary);
     font-family: var(--font-main);
     display: flex;
     justify-content: center;
     align-items: center;
     min-height: 100vh;
-    padding: 20px;
+    padding: 12px;
 }
 
 /* ========================================
@@ -39,10 +51,11 @@ body.dark-theme {
     background-color: var(--card-bg);
     border: 1px solid var(--border-color);
     border-radius: 16px;
-    padding: 32px;
+    padding: 18px 24px;
     width: 100%;
-    max-width: 480px;
-    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+    max-width: 520px;
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.65);
+    backdrop-filter: blur(6px);
 }
 
 /* ========================================
@@ -50,20 +63,21 @@ body.dark-theme {
    ======================================== */
 .app-header {
     text-align: center;
-    margin-bottom: 24px;
+    margin-bottom: 12px;
 }
 
 .app-header h1 {
-    font-size: 1.8rem;
+    font-size: 1.7rem;
     font-weight: 700;
-    letter-spacing: 0.5px;
+    letter-spacing: 0.8px;
     color: var(--accent-color);
+    text-shadow: 0 2px 4px rgba(0, 0, 0, 0.9);
 }
 
 .subtitle {
-    font-size: 0.85rem;
+    font-size: 0.82rem;
     color: var(--text-secondary);
-    margin-top: 4px;
+    margin-top: 2px;
 }
 
 /* ========================================
@@ -73,30 +87,98 @@ body.dark-theme {
 .target-setting-section {
     display: flex;
     flex-direction: column;
-    gap: 8px;
-    margin-bottom: 20px;
+    gap: 5px;
+    margin-bottom: 11px;
 }
 
 label {
-    font-size: 0.85rem;
+    font-size: 0.82rem;
     color: var(--text-secondary);
 }
 
 select,
 input[type="number"] {
-    background-color: var(--bg-color);
-    border: 1px solid var(--border-color);
+    background-color: var(--surface-subtle);
+    border: 1px solid var(--border-subtle);
     border-radius: 8px;
     color: var(--text-primary);
-    padding: 10px 12px;
-    font-size: 0.95rem;
+    padding: 8px 12px;
+    font-size: 0.92rem;
     outline: none;
-    transition: border-color 0.2s;
+    transition: border-color 0.2s, box-shadow 0.2s, opacity 0.2s;
 }
 
 select:focus,
 input[type="number"]:focus {
     border-color: var(--accent-color);
+    box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.2);
+}
+
+select:disabled,
+input[type="number"]:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+    border-color: var(--border-subtle);
+}
+
+/* ラジオボタン風のプリセット選択・その他入力 */
+.section-label {
+    font-size: 0.82rem;
+    color: var(--text-secondary);
+}
+
+.preset-radio-group {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.preset-option {
+    flex: 1 1 auto;
+    min-width: 64px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 7px 10px;
+    background-color: var(--surface-subtle);
+    border: 1px solid var(--border-subtle);
+    border-radius: 8px;
+    color: var(--text-secondary);
+    font-size: 0.85rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 0.2s, border-color 0.2s, color 0.2s;
+}
+
+.preset-option:hover {
+    border-color: var(--accent-color);
+    color: var(--text-primary);
+}
+
+.preset-option input[type="radio"] {
+    display: none;
+}
+
+.preset-option:has(input[type="radio"]:checked) {
+    background-color: var(--accent-color);
+    border-color: var(--accent-color);
+    color: var(--text-primary);
+}
+
+.preset-option:has(input[type="radio"]:disabled) {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.custom-minutes-wrapper {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-top: 2px;
+}
+
+.custom-minutes-wrapper[hidden] {
+    display: none;
 }
 
 /* ========================================
@@ -104,23 +186,42 @@ input[type="number"]:focus {
    ======================================== */
 .timer-display-section {
     text-align: center;
-    margin: 28px 0;
+    margin: 12px 0;
 }
 
 .timer-card {
-    font-size: 3.2rem;
+    font-size: 2.6rem;
     font-weight: 700;
     font-family: monospace;
     letter-spacing: 2px;
-    background-color: var(--bg-color);
-    border: 1px solid var(--border-color);
+    background-color: var(--surface-subtle);
+    border: 1px solid var(--border-subtle);
     border-radius: 12px;
-    padding: 20px 0;
-    margin-bottom: 8px;
+    padding: 11px 0;
+    margin-bottom: 5px;
+    transition: border-color 0.25s, background-color 0.25s, box-shadow 0.25s, color 0.25s;
+}
+
+/* 計測中 */
+.timer-card.is-running {
+    border-color: rgba(99, 102, 241, 0.75);
+    box-shadow:
+        0 0 0 1px rgba(99, 102, 241, 0.25),
+        0 6px 20px rgba(99, 102, 241, 0.15);
+}
+
+/* 目標到達・超過中 */
+.timer-card.is-overtime {
+    color: #fbbf24;
+    background-color: rgba(245, 158, 11, 0.08);
+    border-color: rgba(245, 158, 11, 0.75);
+    box-shadow:
+        0 0 0 1px rgba(245, 158, 11, 0.25),
+        0 6px 20px rgba(245, 158, 11, 0.14);
 }
 
 .status-message {
-    font-size: 0.9rem;
+    font-size: 0.85rem;
     color: var(--text-secondary);
 }
 
@@ -135,19 +236,24 @@ input[type="number"]:focus {
    ======================================== */
 .controls-section {
     display: flex;
-    gap: 12px;
-    margin-bottom: 28px;
+    gap: 8px;
+    margin-bottom: 14px;
 }
 
 .btn {
     flex: 1;
-    padding: 12px 0;
+    padding: 10px 6px;
     border: none;
     border-radius: 8px;
-    font-size: 0.95rem;
+    font-size: 0.9rem;
     font-weight: 600;
+    white-space: nowrap;
     cursor: pointer;
-    transition: background-color 0.2s, opacity 0.2s;
+    transition: background-color 0.2s, opacity 0.2s, transform 0.1s;
+}
+
+.btn:active:not(:disabled) {
+    transform: translateY(1px);
 }
 
 .primary-btn {
@@ -173,6 +279,15 @@ input[type="number"]:focus {
     background-color: var(--danger-hover);
 }
 
+.success-btn {
+    background-color: var(--success-color);
+    color: #ffffff;
+}
+
+.success-btn:hover:not(:disabled) {
+    background-color: var(--success-hover);
+}
+
 .btn:disabled {
     background-color: var(--disabled-color);
     color: #71717a;
@@ -184,29 +299,105 @@ input[type="number"]:focus {
    7. ログエリア
    ======================================== */
 .log-section {
-    border-top: 1px solid var(--border-color);
-    padding-top: 20px;
+    border-top: 1px solid var(--border-subtle);
+    padding-top: 11px;
+}
+
+.log-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 10px;
 }
 
 .log-section h2 {
-    font-size: 1rem;
+    font-size: 0.95rem;
     color: var(--text-secondary);
-    margin-bottom: 12px;
+    margin: 0;
+}
+
+.clear-log-btn {
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: #f87171;
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    padding: 4px 10px;
+    transition: background-color 0.2s, border-color 0.2s, color 0.2s, opacity 0.2s;
+}
+
+.clear-log-btn:hover:not(:disabled) {
+    background-color: var(--danger-color);
+    border-color: var(--danger-color);
+    color: #ffffff;
+}
+
+.clear-log-btn:disabled {
+    color: #71717a;
+}
+
+.empty-log-message {
+    color: #8e8ea0;
+    font-size: 0.85rem;
+    text-align: center;
+    margin: 12px 0;
 }
 
 #log-list {
     list-style: none;
-    max-height: 150px;
+    max-height: 116px;
     overflow-y: auto;
+    padding-right: 2px;
+}
+
+#log-list::-webkit-scrollbar {
+    width: 6px;
+}
+
+#log-list::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+#log-list::-webkit-scrollbar-thumb {
+    background-color: rgba(180, 180, 196, 0.22);
+    border-radius: 999px;
+}
+
+#log-list::-webkit-scrollbar-thumb:hover {
+    background-color: rgba(180, 180, 196, 0.36);
 }
 
 #log-list li {
     font-size: 0.85rem;
     color: var(--text-primary);
-    padding: 8px 12px;
-    background-color: var(--bg-color);
+    padding: 7px 12px;
+    background-color: var(--surface-subtle);
+    border: 1px solid rgba(255, 255, 255, 0.04);
     border-radius: 6px;
     margin-bottom: 6px;
     display: flex;
     justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+}
+
+#log-list li span:last-child {
+    font-size: 0.78rem;
+    color: #a5b4fc;
+    white-space: nowrap;
+}
+
+.delete-log-btn {
+    background: none;
+    border: none;
+    color: #aaa;
+    cursor: pointer;
+    font-size: 1.1rem;
+    padding: 2px 6px;
+    transition: color 0.2s;
+}
+
+.delete-log-btn:hover {
+    color: #ff5555;
 }
