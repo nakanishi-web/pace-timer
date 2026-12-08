@@ -20,6 +20,13 @@ const STORAGE_LOGS_KEY = 'pace_timer_logs';
 const STORAGE_STATE_KEY = 'paceTimerState';
 const STORAGE_LOGS_JSON_KEY = 'paceTimerLogsJson';
 const STORAGE_LOGS_HTML_KEY = 'paceTimerLogsHtml';
+const BGM_STORAGE_KEY = 'paceTimerBgmSettings';
+
+const DEFAULT_BGM_SETTINGS = {
+    enabled: false,
+    track: 'audio/bgm1.mp3',
+    volume: 50,
+};
 
 let timerId = null;
 let elapsedSeconds = 0;    // 経過秒数（0からカウントアップ）
@@ -28,7 +35,155 @@ let segmentStartTime = null;
 let targetSeconds = 0;     // 目標秒数
 let isRunning = false;     // 稼働中かどうか
 let isPaused = false;      // 一時停止中かどうか
+let hasReachedTarget = false;
 let audioCtx = null;       // Web Audio API 用コンテキスト
+
+function createBgmController() {
+    const audio = new Audio();
+    audio.loop = true;
+    audio.preload = 'metadata';
+
+    const enabledEl = document.getElementById('bgm-enabled');
+    const trackEl = document.getElementById('bgm-track');
+    const volumeEl = document.getElementById('bgm-volume');
+    const volumeValueEl = document.getElementById('bgm-volume-value');
+
+    let settings = loadSettings();
+    let timerRunning = false;
+    let pendingPlayOnInteraction = false;
+    let isAttemptingPlay = false;
+
+    function loadSettings() {
+        try {
+            const raw = localStorage.getItem(BGM_STORAGE_KEY);
+            if (!raw) return { ...DEFAULT_BGM_SETTINGS };
+            return { ...DEFAULT_BGM_SETTINGS, ...JSON.parse(raw) };
+        } catch {
+            return { ...DEFAULT_BGM_SETTINGS };
+        }
+    }
+
+    function saveSettings() {
+        try {
+            localStorage.setItem(BGM_STORAGE_KEY, JSON.stringify(settings));
+        } catch {
+            // ストレージ制限時は無視して再生を優先
+        }
+    }
+
+    function applyAudioState() {
+        const normalizedSrc = new URL(settings.track, window.location.href).href;
+        if (audio.src !== normalizedSrc) {
+            audio.src = settings.track;
+        }
+        audio.volume = Math.min(1, Math.max(0, settings.volume / 100));
+    }
+
+    function updateRangeTrack() {
+        if (!volumeEl) return;
+        const min = Number(volumeEl.min) || 0;
+        const max = Number(volumeEl.max) || 100;
+        const val = Number(volumeEl.value);
+        const ratio = max > min ? (val - min) / (max - min) : 0;
+
+        const thumbSize = 16; // CSSのつまみ幅（16px）と合わせる
+        const trackWidth = volumeEl.clientWidth;
+
+        if (trackWidth > thumbSize) {
+            const thumbCenterPx = thumbSize / 2 + (trackWidth - thumbSize) * ratio;
+            volumeEl.style.setProperty('--bgm-split', `${thumbCenterPx}px`);
+        } else {
+            volumeEl.style.setProperty('--bgm-split', `${ratio * 100}%`);
+        }
+    }
+
+    function syncUi() {
+        if (enabledEl) enabledEl.checked = settings.enabled;
+        if (trackEl) trackEl.value = settings.track;
+        if (volumeEl) volumeEl.value = String(settings.volume);
+        if (volumeValueEl) volumeValueEl.textContent = `${settings.volume}%`;
+        updateRangeTrack();
+    }
+
+    async function updatePlayback() {
+        applyAudioState();
+
+        if (!settings.enabled || !timerRunning) {
+            pendingPlayOnInteraction = false;
+            audio.pause();
+            return;
+        }
+
+        if (isAttemptingPlay) return;
+        isAttemptingPlay = true;
+
+        try {
+            if (audio.paused) {
+                await audio.play();
+            }
+            pendingPlayOnInteraction = false;
+        } catch {
+            // リロード直後などで自動再生がブロックされた場合は、次のユーザー操作で再開する
+            pendingPlayOnInteraction = true;
+        } finally {
+            isAttemptingPlay = false;
+        }
+    }
+
+    function syncWithTimer(running) {
+        timerRunning = Boolean(running);
+        updatePlayback();
+    }
+
+    function handleFirstUserInteraction() {
+        if (settings.enabled && timerRunning && (pendingPlayOnInteraction || audio.paused)) {
+            updatePlayback();
+        }
+    }
+
+    window.addEventListener('pointerdown', handleFirstUserInteraction, { capture: true, passive: true });
+    window.addEventListener('keydown', handleFirstUserInteraction, { capture: true, passive: true });
+    window.addEventListener('resize', updateRangeTrack);
+
+    if (enabledEl) {
+        enabledEl.addEventListener('change', () => {
+            settings.enabled = enabledEl.checked;
+            saveSettings();
+            updatePlayback();
+        });
+    }
+
+    if (trackEl) {
+        trackEl.addEventListener('change', () => {
+            settings.track = trackEl.value;
+            saveSettings();
+            applyAudioState();
+            audio.currentTime = 0;
+            updatePlayback();
+        });
+    }
+
+    if (volumeEl) {
+        volumeEl.addEventListener('input', () => {
+            settings.volume = Number(volumeEl.value);
+            if (volumeValueEl) volumeValueEl.textContent = `${settings.volume}%`;
+            updateRangeTrack();
+            saveSettings();
+            applyAudioState();
+        });
+    }
+
+    syncUi();
+    applyAudioState();
+
+    return {
+        syncWithTimer,
+        updatePlayback,
+        updateRangeTrack,
+    };
+}
+
+const bgmController = createBgmController();
 
 // Web Audio API の AudioContext を取得・再開する関数
 function getAudioContext() {
@@ -421,6 +576,7 @@ function restoreTimerState() {
                 if (purposeSelect) purposeSelect.disabled = true;
                 timerStatus.textContent = state.statusText || '計測中...';
                 startTimerInterval();
+                bgmController.syncWithTimer(true);
                 saveTimerState();
                 return;
             }
@@ -449,6 +605,7 @@ function restoreTimerState() {
                 timerStatus.textContent = '待機中';
                 timerStatus.classList.remove('overtime');
             }
+            bgmController.syncWithTimer(false);
             updateDisplay(accumulatedSeconds);
             return;
         } catch (error) {
@@ -468,6 +625,7 @@ function restoreTimerState() {
         setPresetDisabled(true);
         if (purposeSelect) purposeSelect.disabled = true;
         timerStatus.textContent = '一時停止中（復元）';
+        bgmController.syncWithTimer(false);
         updateDisplay(accumulatedSeconds);
         return;
     }
@@ -477,6 +635,7 @@ function restoreTimerState() {
     isRunning = false;
     isPaused = false;
     hasReachedTarget = false;
+    bgmController.syncWithTimer(false);
     updateDisplay(0);
 }
 
@@ -591,6 +750,7 @@ startBtn.addEventListener('click', () => {
         localStorage.removeItem('pace_timer_paused_seconds');
         saveTimerState();
 
+        bgmController.syncWithTimer(true);
         startTimerInterval();
     }
 });
@@ -604,6 +764,7 @@ pauseBtn.addEventListener('click', () => {
         clearInterval(timerId);
         isRunning = false;
         isPaused = true;
+        bgmController.syncWithTimer(false);
         updateDisplay();
         startBtn.disabled = false;
         startBtn.textContent = "再開";
@@ -631,6 +792,7 @@ resetBtn.addEventListener('click', () => {
     segmentStartTime = null;
     accumulatedSeconds = 0;
     hasReachedTarget = false;
+    bgmController.syncWithTimer(false);
     startBtn.disabled = false;
     startBtn.textContent = "スタート";
     pauseBtn.disabled = true;
@@ -664,6 +826,7 @@ finishBtn.addEventListener('click', () => {
     segmentStartTime = null;
     accumulatedSeconds = 0;
     hasReachedTarget = false;
+    bgmController.syncWithTimer(false);
     startBtn.disabled = false;
     startBtn.textContent = "スタート";
     pauseBtn.disabled = true;
