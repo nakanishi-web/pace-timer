@@ -10,6 +10,7 @@ const pauseBtn = document.getElementById('pause-btn');
 const resetBtn = document.getElementById('reset-btn');
 const finishBtn = document.getElementById('finish-btn');
 const logList = document.getElementById('log-list');
+const exportCsvBtn = document.getElementById('export-csv-btn');
 const clearAllBtn = document.getElementById('clear-all-btn');
 const emptyLogMessage = document.getElementById('empty-log-message');
 const todayTotalTimeDisplay = document.getElementById('today-total-time');
@@ -303,11 +304,14 @@ function validateCustomMinutes() {
     return mins;
 }
 
-// ログが空のときの案内表示と全削除ボタンの有効状態を切り替える関数
+// ログが空のときの案内表示とボタンの有効状態を切り替える関数
 function updateEmptyLogState() {
     const hasLogs = logList.children.length > 0;
     if (emptyLogMessage) {
         emptyLogMessage.hidden = hasLogs;
+    }
+    if (exportCsvBtn) {
+        exportCsvBtn.disabled = !hasLogs;
     }
     if (clearAllBtn) {
         clearAllBtn.disabled = !hasLogs;
@@ -335,14 +339,59 @@ function formatTodaySummary() {
     todayTotalTimeDisplay.textContent = formatTime(total);
 }
 
-function saveLogs() {
-    const logs = Array.from(logList.children).map(item => ({
-        date: item.dataset.date,
-        timeString: item.dataset.time,
-        purposeText: item.dataset.purpose,
-        elapsedText: item.dataset.elapsed,
+function collectCurrentLogs() {
+    return Array.from(logList.children).map(item => ({
+        date: item.dataset.date || '',
+        timeString: item.dataset.time || '',
+        purposeText: item.dataset.purpose || '',
+        elapsedText: item.dataset.elapsed || '00:00:00',
         elapsedSeconds: parseInt(item.dataset.seconds, 10) || 0,
     }));
+}
+
+function escapeCsvField(value) {
+    const str = String(value ?? '');
+    if (/[",\r\n]/.test(str)) {
+        return `"${str.replace(/"/g, '""')}"`;
+    }
+    return str;
+}
+
+function buildLogsCsv(logs) {
+    const header = ['日付', '時刻', '作業目的', '経過時間', '経過秒数'];
+    const rows = logs.map(log => [
+        log.date,
+        log.timeString,
+        log.purposeText,
+        log.elapsedText,
+        log.elapsedSeconds,
+    ].map(escapeCsvField).join(','));
+
+    return '\uFEFF' + [header.map(escapeCsvField).join(','), ...rows].join('\r\n');
+}
+
+function exportLogsToCsv() {
+    const logs = collectCurrentLogs();
+    if (logs.length === 0) return;
+
+    const csvContent = buildLogsCsv(logs);
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `pace-timer-logs-${getTodayString()}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+
+    setTimeout(() => {
+        URL.revokeObjectURL(url);
+    }, 1000);
+}
+
+function saveLogs() {
+    const logs = collectCurrentLogs();
     localStorage.setItem(STORAGE_LOGS_KEY, JSON.stringify(logs));
     localStorage.removeItem(STORAGE_LOGS_JSON_KEY);
     localStorage.removeItem(STORAGE_LOGS_HTML_KEY);
@@ -861,6 +910,11 @@ function addLog() {
     });
     saveLogs();
     updateEmptyLogState();
+}
+
+// CSV出力ボタンの処理
+if (exportCsvBtn) {
+    exportCsvBtn.addEventListener('click', exportLogsToCsv);
 }
 
 // 全削除ボタンの処理（「削除しますか？」の確認ダイアログ付き）
