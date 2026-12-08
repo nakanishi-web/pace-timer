@@ -15,6 +15,8 @@ const clearAllBtn = document.getElementById('clear-all-btn');
 const emptyLogMessage = document.getElementById('empty-log-message');
 const todayTotalTimeDisplay = document.getElementById('today-total-time');
 
+const DEFAULT_PAGE_TITLE = document.title || 'pace-timer-目的選択型フレキシブルタイマー';
+
 const STORAGE_PRESET_KEY = 'pace_timer_target_preset';
 const STORAGE_CUSTOM_MINUTES_KEY = 'pace_timer_custom_minutes';
 const STORAGE_LOGS_KEY = 'pace_timer_logs';
@@ -264,6 +266,26 @@ function getElapsedSeconds() {
     return accumulatedSeconds;
 }
 
+// ブラウザタブ（<title>）に現在のタイマー状態を反映する関数
+function syncDocumentTitle() {
+    const formatted = formatTime(elapsedSeconds);
+
+    if (isRunning) {
+        const isOvertime = targetSeconds > 0 && elapsedSeconds >= targetSeconds;
+        document.title = isOvertime
+            ? `[超過 ${formatted}] ${DEFAULT_PAGE_TITLE}`
+            : `[${formatted}] ${DEFAULT_PAGE_TITLE}`;
+        return;
+    }
+
+    if (isPaused) {
+        document.title = `[一時停止 ${formatted}] ${DEFAULT_PAGE_TITLE}`;
+        return;
+    }
+
+    document.title = DEFAULT_PAGE_TITLE;
+}
+
 // タイマー表示枠（.timer-card）の状態クラスを同期する関数
 function syncTimerVisualState() {
     if (!timerDisplay) return;
@@ -283,6 +305,7 @@ function updateDisplay() {
     elapsedSeconds = getElapsedSeconds();
     timerDisplay.textContent = formatTime(elapsedSeconds);
     syncTimerVisualState();
+    syncDocumentTitle();
 }
 
 // ラジオボタンの有効/無効を切り替える関数
@@ -894,6 +917,30 @@ finishBtn.addEventListener('click', () => {
     localStorage.removeItem('pace_timer_state');
     localStorage.removeItem('pace_timer_paused_seconds');
     saveTimerState();
+});
+
+// 入力欄やセレクトボックス等にフォーカスがあるか判定する関数
+function isEditableTarget(target) {
+    if (!(target instanceof Element)) return false;
+    if (target.closest('input, textarea, select')) return true;
+    if (target instanceof HTMLElement && target.isContentEditable) return true;
+    return false;
+}
+
+// Spaceキーによるスタート／一時停止切り替え
+document.addEventListener('keydown', (event) => {
+    if (event.code !== 'Space' && event.key !== ' ') return;
+    if (event.repeat) return;
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (isEditableTarget(event.target) || isEditableTarget(document.activeElement)) return;
+
+    event.preventDefault();
+
+    if (isRunning && !pauseBtn.disabled) {
+        pauseBtn.click();
+    } else if (!isRunning && !startBtn.disabled) {
+        startBtn.click();
+    }
 });
 
 // ログ追加関数
