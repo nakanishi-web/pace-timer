@@ -270,6 +270,10 @@ input[type="number"]:disabled {
     color: #ffffff;
 }
 
+.secondary-btn:hover:not(:disabled) {
+    background-color: #4b5563;
+}
+
 .danger-btn {
     background-color: var(--danger-color);
     color: #ffffff;
